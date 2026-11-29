@@ -206,7 +206,7 @@ export async function chat(messages, { signal, call = false } = {}) {
   if (!msgs.length) msgs = [{ role: 'user', content: '你好' }];
   try {
     const text = await PROVIDERS[c.provider].call({
-      key: c.keys[c.provider], model: c.model, system: systemPrompt() + (call ? CALL_RULE : ''), messages: msgs, maxTokens: call ? 250 : 600, signal,
+      key: c.keys[c.provider], model: c.model, system: systemPrompt() + LOG_RULE + (call ? CALL_RULE : ''), messages: msgs, maxTokens: call ? 250 : 600, signal,
     });
     last = { demo: false };
     recordUse('chat', c.model);
@@ -220,6 +220,7 @@ export async function chat(messages, { signal, call = false } = {}) {
 }
 
 // ---------- 教練來電：有 API key 時是真正的語音對話 ----------
+const LOG_RULE = '\n\n【關於記錄】飲食與運動是由 App 自動辨識並記錄的，記錄成功時使用者的訊息後面會出現「✅ 幫你記下來了」。不要說你無法記錄。如果使用者想記錄但沒有看到「✅ 幫你記下來了」，請他用「運動名稱＋時間」或「吃了＋食物」的簡單句子再說一次（例如「昨天爬山 90 分鐘」），或到運動頁／飲食頁手動加入。';
 const CALL_RULE = '\n\n【現在是電話通話】你主動打電話給使用者。用口語、每次只說 1 到 2 句短句，不用表情符號、不用條列，像真人講電話一樣，說完可以問對方一個問題。對方說要掛電話時，簡短道別。';
 const CALL_OPENER = '（系統：你現在撥電話給使用者。請先打招呼，再依今天的飲食與運動紀錄，提醒一件最重要的事，並建議一個今天可以做的運動，最後問對方要不要做。）';
 // 回傳給 ui.incomingCall 用的設定：demo 時只念一段固定提醒；有 key 時 opener/converse 會呼叫 AI

@@ -5,7 +5,7 @@ import * as ai from '../ai/index.js';
 import { icon } from '../icons.js';
 import { mascot, moodOf } from '../mascot.js';
 import { scoreDay, ageMode } from '../health.js';
-import { parseLog, applyLog, undoLog, goalChange } from '../quicklog.js';
+import { parseLog, applyLog, undoLog, goalChange, ASK_LOG, dateOf } from '../quicklog.js';
 
 const QUICK = {
   child: ['🏀 打籃球 30 分鐘', '🥛 怎麼長高？', '🍱 午餐吃了雞腿便當', '📊 我今天的表現如何？'],
@@ -161,7 +161,18 @@ export function render(root) {
     }
 
     // 目標：「我想增肌」
-    const parsed = parseLog(text);
+    let parsed = parseLog(text);
+    // 跟進的請求：「那幫我加在今天」「記下來」→ 沒有新內容時，用上一句使用者說的運動／食物
+    if (ASK_LOG.test(text) && !parsed.foods.length && !parsed.workouts.length && !parsed.custom.length) {
+      const prev = [...chat].reverse().slice(1).find((m) => m.role === 'user');
+      if (prev) {
+        const again = parseLog(prev.content.replace(/[？?]|嗎|可以/g, ' ') + ' 幫我記錄');
+        if (again.foods.length || again.workouts.length || again.custom.length) {
+          again.date = /今天/.test(text) ? null : dateOf(text) || again.date;
+          parsed = again;
+        }
+      }
+    }
     if (parsed.goal && store.getProfile()) {
       const gc = goalChange(parsed.goal, store.getProfile());
       store.setProfile(gc.profile);
@@ -174,9 +185,9 @@ export function render(root) {
     // 不在清單裡的運動（爬山、網球…）：請 AI 估算消耗熱量，再更新紀錄
     if (log.pending && log.undo) {
       const ids = new Set(log.undo.workouts);
-      for (const w of store.getDay().workouts.filter((x) => ids.has(x.id) && x.estimating)) {
+      for (const w of store.getDay(log.undo.date).workouts.filter((x) => ids.has(x.id) && x.estimating)) {
         const est = await ai.estimateExercise({ name: w.name, minutes: w.minutes });
-        store.updateDay((d) => { const r = d.workouts.find((x) => x.id === w.id); if (r) { r.kcal = est.kcal; delete r.estimating; r.note = est.note; } });
+        store.updateDay((d) => { const r = d.workouts.find((x) => x.id === w.id); if (r) { r.kcal = est.kcal; delete r.estimating; r.note = est.note; } }, log.undo.date);
         pre.push(`🔥 ${w.name} ${w.minutes} 分鐘，${est.demo ? '估計' : 'AI 估算'}約消耗 ${Math.round(est.kcal)} 大卡（${est.note}）。`);
       }
     }
@@ -197,7 +208,7 @@ export function render(root) {
       const local = ai.localAnswer(text, profile, store.getDay());
       if (ai.isDemo()) {
         if (local) reply = [localReply, local].filter(Boolean).join('\n');
-        else if (log.logged) reply = localReply + '\n' + ai.logTip(log.topics, profile, store.getDay());
+        else if (log.logged) reply = localReply + (parsed.date ? '' : '\n' + ai.logTip(log.topics, profile, store.getDay()));
         else if (localReply) reply = localReply + (Object.keys(found).length ? ' 我會依照這些資料給你建議。' : '');
         else reply = ai.demoReply(text);
       } else {

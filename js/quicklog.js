@@ -4,7 +4,7 @@ import { FOODS, guessGroups, foodGroups } from './foods.js';
 import { EXERCISES } from './sensor/exercises.js';
 import { ACTIVITIES, activityByKey, activityKcal } from './activities.js';
 import { goalsFor, isMinor, ageMode } from './health.js';
-import { updateDay } from './store.js';
+import { updateDay, todayKey } from './store.js';
 
 // 珍奶沒有寫甜度時用全糖（回覆會註明可以修改）；無糖珍奶清單沒有，補一筆估計值
 const EXTRA = [{ name: '無糖珍奶', emoji: '🧋', unit: '一杯', kcal: 350, group: '點心', protein: 4 }];
@@ -39,10 +39,12 @@ export function cnNum(s) {
 }
 
 // 問句：只回答、不記錄（但「我吃了…可以嗎」這種有陳述的照記）
+// 請 App 記錄的說法（「可以幫我記錄嗎」也算請求，不是問問題）
+export const ASK_LOG = /幫我(記|加|登記|寫)|記錄(一下|下來|在|到)|記下來|加上去|加進去|加到|加在|補記|登記/;
 export function isQuestion(t) {
   t = String(t || '');
   const ask = /[？?]|嗎|可以|能不能|要不要|會不會|怎麼|多少|是不是|好嗎|該|如何|什麼|為什麼|幾/.test(t);
-  const stated = /(吃了|喝了|剛吃|剛喝|吃過|喝過|已經吃|已經喝)/.test(t);
+  const stated = /(吃了|喝了|剛吃|剛喝|吃過|喝過|已經吃|已經喝)/.test(t) || ASK_LOG.test(t);
   return ask && !stated;
 }
 
@@ -80,9 +82,19 @@ function parseSegment(seg) {
 }
 
 // 解析一句話：回傳 {foods:[{food,qty,defaultSweet}], custom:[{name,kcal}], unknown:[], workouts:[], goal, question}
+// 說的是哪一天：「昨天」「前天」→ 那天的日期；沒說或說「今天」→ 今天（null）
+export function dateOf(t) {
+  const back = /前天/.test(t) && !/今天/.test(t) ? 2 : /昨天|昨晚|昨日/.test(t) && !/(加|記)(在|到)今天/.test(t) ? 1 : 0;
+  if (!back) return null;
+  const d = new Date(); d.setDate(d.getDate() - back);
+  return todayKey(d);
+}
 export function parseLog(text) {
-  const t = String(text || '').trim();
-  const out = { foods: [], custom: [], unknown: [], workouts: [], goal: null, question: isQuestion(t) };
+  // 「1個半小時」「兩小時半」→ 換成分鐘，後面比較好算
+  const t = String(text || '').trim()
+    .replace(new RegExp(`(${NUM})\\s*個?\\s*半\\s*(小時|鐘頭)`, 'g'), (m, n) => `${Math.round(cnNum(n) * 60 + 30)}分鐘`)
+    .replace(new RegExp(`(${NUM})\\s*個?\\s*(小時|鐘頭)\\s*半`, 'g'), (m, n) => `${Math.round(cnNum(n) * 60 + 30)}分鐘`);
+  const out = { foods: [], custom: [], unknown: [], workouts: [], goal: null, question: isQuestion(t), date: dateOf(t) };
 
   // 目標：「我想增肌」「想減脂」「想維持」
   const g = /想(要)?(增肌|增重|減脂|減重|維持)/.exec(t);
@@ -122,10 +134,10 @@ export function parseLog(text) {
   }
   // 不在清單裡的運動：「去爬山 2 小時」「打網球 40 分鐘」「做了皮拉提斯半小時」→ 記成自訂運動，熱量交給 AI 估算
   if (!out.workouts.length) {
-    const cm = new RegExp(`(?:去|做了?|練了?|玩了?|打了?|騎了?|爬了?|跑了?|跳了?|上了?)?\\s*([\\u4e00-\\u9fa5A-Za-z]{1,8}?)\\s*(?:了|課)?\\s*(${NUM}|\\d+|半)\\s*(個)?\\s*(分鐘|分|小時|鐘頭)`).exec(t);
+    const cm = new RegExp(`(?:去|做了?|練了?|玩了?|打了?|上了?)?\\s*([\\u4e00-\\u9fa5A-Za-z]{1,8}?)\\s*(?:了|課)?\\s*(${NUM}|\\d+|半)\\s*(個)?\\s*(分鐘|分|小時|鐘頭)`).exec(t);
     const half = /半小時|半個小時/.test(t);
     if (cm || half) {
-      const name = (cm ? cm[1] : t.replace(/半個?小時.*$/, '')).replace(/^(我|今天|剛剛|剛才|剛|早上|下午|晚上|有|去|做|練|玩)+/, '').replace(/^打(?=..)/, '').trim();
+      const name = (cm ? cm[1] : t.replace(/半個?小時.*$/, '')).replace(/^(我|今天|昨天|昨晚|前天|剛剛|剛才|剛|早上|下午|晚上|有|去|做|練|玩)+/, '').replace(/^打(?=..)/, '').trim();
       let mins = cm ? cnNum(cm[2]) : 30;
       if (cm && /小時|鐘頭/.test(cm[4])) mins *= 60;
       mins = Math.round(mins);
@@ -164,6 +176,7 @@ const fmtQty = (q) => (q === 1 ? '' : q === 0.5 ? '半份' : `×${q}`);
 // 寫進今天的紀錄。回傳 {text, undo:{date, meals:[id], workouts:[id]}, topics:[...] }（沒有東西時 text 是空字串）
 export function applyLog(parsed, profile = null) {
   const { foods = [], custom = [], unknown = [], workouts = [] } = parsed || {};
+  const date = parsed?.date || undefined;   // undefined → 今天
   const bits = [], notes = [], topics = new Set();
   const undo = { meals: [], workouts: [] };
   const kg = Number(profile?.weightKg) || 60;
@@ -178,7 +191,7 @@ export function applyLog(parsed, profile = null) {
     const known = items.filter((x) => Number.isFinite(x.protein));
     const meal = { id: newId(), time: now(), photo: false, manual: true, name: items.map((x) => x.name).join('、'), kcal, groups: [...new Set(items.flatMap((x) => x.groups))] };
     if (known.length === items.length) meal.protein = known.reduce((s, x) => s + x.protein, 0);
-    day = updateDay((d) => d.meals.push(meal));
+    day = updateDay((d) => d.meals.push(meal), date);
     undo.meals.push(meal.id);
     bits.push(`${items.map((x) => x.emoji + x.name).join('、')}（約 ${kcal} 大卡）`);
     if (foods.some((f) => f.defaultSweet)) notes.push('珍奶沒有說甜度，先記成全糖，可以到飲食頁修改。');
@@ -208,12 +221,12 @@ export function applyLog(parsed, profile = null) {
       bits.push(`${ex.emoji} ${ex.name} ${w.reps} 次${w.sets ? `（${w.sets} 組）` : ''}`);
       if (w.estimated) notes.push(`${ex.name}以每組 10 次估算，可以說「每組 15 下」讓我記得更準。`);
     }
-    day = updateDay((d) => d.workouts.push(rec));
+    day = updateDay((d) => d.workouts.push(rec), date);
     undo.workouts.push(rec.id);
     topics.add('move');
   }
   const lines = [];
-  if (bits.length) lines.push(`✅ 幫你記下來了：${bits.join('、')}`);
+  if (bits.length) lines.push(`✅ 幫你記下來了${date ? `（${date.slice(5).replace('-', '/')}）` : ''}：${bits.join('、')}`);
   lines.push(...notes);
   for (const u of unknown) lines.push(`我還不認識「${u}」，這一項沒有記錄。可以到飲食頁拍照或手動選擇，或直接告訴我熱量，例如「${u} ○○ 大卡」。`);
   return { text: lines.join('\n'), logged: bits.length > 0, pending: undo.workouts.length ? workouts.filter((w) => w.custom).length : 0, undo: bits.length ? { date: day?.date, ...undo } : null, topics: [...topics] };
