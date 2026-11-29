@@ -106,12 +106,14 @@ export function parseLog(text) {
     else continue;
   }
   const DUR = new RegExp(`(${NUM}|\\d+)\\s*(個)?\\s*(分鐘|分|小時|鐘頭)`);
+  // 「騎了腳踏車」「打了籃球」「游了泳」→ 拿掉中間的「了」再比對
+  const tn = t.replace(/([騎打跳游跑走練做玩爬])了/g, '$1');
   for (const a of ACTIVITIES) {
-    const w = a.words.find((x) => t.includes(x));
+    const w = a.words.find((x) => tn.includes(x));
     if (!w || out.workouts.some((x) => x.activity === a.key)) continue;
     if ((a.key === 'rope' && out.workouts.some((x) => x.exerciseId === 0)) || (a.key === 'jack' && out.workouts.some((x) => x.exerciseId === 1))) continue;
-    const i = t.indexOf(w);
-    const m = DUR.exec(t.slice(i)) || DUR.exec(t.slice(0, i));
+    const i = tn.indexOf(w);
+    const m = DUR.exec(tn.slice(i)) || DUR.exec(tn.slice(0, i));
     if (!m) continue;
     let mins = cnNum(m[1]);
     if (/小時|鐘頭/.test(m[3])) mins *= 60;
