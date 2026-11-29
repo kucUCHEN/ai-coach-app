@@ -42,6 +42,12 @@ export function listDays() {
   return out.sort();
 }
 
+// ---- 正在查看／編輯的日期（飲食、運動頁共用；重新打開 App 會回到今天）----
+let viewDate = null;
+export const getViewDate = () => viewDate || todayKey();
+export const isViewingToday = () => getViewDate() === todayKey();
+export function setViewDate(d) { viewDate = !d || d === todayKey() ? null : d; emit('viewDate'); }
+
 // ---- 體重歷史 [{date, kg}] ----
 export const getWeights = () => read('weights', []);
 export function addWeight(kg, date = todayKey()) {

@@ -1,3 +1,4 @@
+import { getViewDate, isViewingToday, setViewDate } from './store.js';
 import { icon } from './icons.js';
 import { mascot } from './mascot.js';
 import { verifyAdmin } from './store.js';
@@ -130,6 +131,26 @@ export function incomingCall({ title = '教練小健', message = '運動時間�
   }
   document.body.append(overlay);
   try { navigator.vibrate?.([400, 200, 400]); } catch {}
+}
+
+// 日期切換列：‹ 11/28（六）› ，點日期可以選任何一天（不能選未來）
+export function dateBar(onChange) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const cur = getViewDate();
+  const d = new Date(cur + 'T12:00:00');
+  const today = isViewingToday();
+  const shift = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); if (key(x) > key(new Date())) return; setViewDate(key(x)); onChange?.(); };
+  const picker = h('input', { type: 'date', class: 'date-picker', value: cur, max: key(new Date()), 'aria-label': '選擇日期',
+    onchange: () => { if (picker.value) { setViewDate(picker.value); onChange?.(); } } });
+  const label = `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
+  return h('div', { class: 'date-bar' + (today ? '' : ' past') },
+    h('button', { class: 'date-nav', type: 'button', 'aria-label': '前一天', onclick: () => shift(-1) }, '‹'),
+    h('label', { class: 'date-label' }, h('span', {}, today ? `今天 ${label}` : `📅 ${label}`), picker),
+    today ? h('button', { class: 'date-nav', type: 'button', 'aria-label': '後一天', disabled: true }, '›')
+      : h('button', { class: 'date-nav', type: 'button', 'aria-label': '後一天', onclick: () => shift(1) }, '›'),
+    today ? '' : h('button', { class: 'date-today', type: 'button', onclick: () => { setViewDate(null); onChange?.(); } }, '回到今天'),
+  );
 }
 
 // 念完才繼續（通話用）

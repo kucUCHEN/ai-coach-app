@@ -1,9 +1,9 @@
 // 「運動」：連接感測器、選運動、看次數圓環，結束後記錄到今天。
 // 運動進行中切到別的分頁：感測器在背景繼續計數，回來時接著顯示；只有按「結束」才存檔。
 import * as ai from '../ai/index.js';
-import { h, toast } from '../ui.js';
+import { h, toast, dateBar } from '../ui.js';
 import { icon } from '../icons.js';
-import { getProfile, updateDay, getDay, getItem, setItem } from '../store.js';
+import { getProfile, updateDay, getDay, getItem, setItem, getViewDate, isViewingToday } from '../store.js';
 import { getSensor, EXERCISES, byId } from '../sensor/index.js';
 import { ACTIVITIES, activityKcal, workoutLabel } from '../activities.js';
 import { ageMode, workoutMinutes } from '../health.js';
@@ -59,11 +59,15 @@ export function render(r) {
   els.controls = h('div', { class: 'controls' });
   els.today = h('div', { class: 'card' });
 
+  const past = !isViewingToday();
   r.replaceChildren(
+    dateBar(() => render(r)),
     ...(profileHint ? [profileHint] : []),
-    els.status,
-    h('div', { class: 'card' }, h('h2', {}, '🏃 選擇運動'), els.chips, els.where),
-    h('div', { class: 'card ex-live' }, els.ring, els.tip, els.goal, els.controls),
+    ...(past ? [h('div', { class: 'card notice' }, '你正在補記或修改過去的紀錄。感測器只能記錄今天的運動。')] : [
+      els.status,
+      h('div', { class: 'card' }, h('h2', {}, '🏃 選擇運動'), els.chips, els.where),
+      h('div', { class: 'card ex-live' }, els.ring, els.tip, els.goal, els.controls),
+    ]),
     manualCard(),
     els.today,
   );
@@ -212,13 +216,13 @@ async function stop() {
 function saveWorkout() {
   const ex = byId(state.exId);
   const kcal = Math.round(state.reps * ex.kcalPerRep * 10) / 10;
-  addWorkout({ exerciseId: ex.id, reps: state.reps, quality: state.quality, stars: state.stars, kcal });
+  addWorkout({ exerciseId: ex.id, reps: state.reps, quality: state.quality, stars: state.stars, kcal, sensor: true });
   toast(cheer(state.reps, ex));
 }
 
 function addWorkout(w) {
   const time = new Date().toTimeString().slice(0, 5);
-  updateDay((d) => { d.workouts.push({ id: Date.now() + Math.random().toString(36).slice(2, 6), time, ...w }); });
+  updateDay((d) => { d.workouts.push({ id: Date.now() + Math.random().toString(36).slice(2, 6), time, ...w }); }, w.sensor ? undefined : getViewDate());
 }
 
 function cheer(reps, ex) {
@@ -333,26 +337,52 @@ function manualCard() {
 // ---------- 今天做了什麼 ----------
 function drawToday() {
   if (!els.today) return;
-  const day = getDay();
+  const day = getDay(getViewDate());
   const ws = day.workouts || [];
   const total = ws.reduce((s, w) => s + (Number(w.kcal) || 0), 0);
   const mins = ws.reduce((s, w) => s + workoutMinutes(w), 0);
   els.today.replaceChildren(
-    h('h2', {}, '🏅 今日運動'),
+    h('h2', {}, isViewingToday() ? '🏅 今日運動' : '🏅 這天的運動'),
     ws.length ? h('p', { class: 'small today-sum' }, `共 ${ws.length} 項・約 ${mins} 分鐘・${Math.round(total)} 大卡`) : '',
     ws.length ? h('ul', { class: 'list' }, ws.map((w) =>
       h('li', { class: 'list-item' },
         h('span', { class: 'muted small' }, w.time || ''),
-        h('span', { class: 'grow' }, workoutLabel(w, byId)),
+        h('button', { class: 'grow edit-row', type: 'button', 'aria-label': '修改這筆', onclick: () => { editingW = editingW === w.id ? null : w.id; drawToday(); } }, workoutLabel(w, byId), h('span', { class: 'edit-hint' }, ' ✏️')),
         h('span', { class: 'small muted' }, `${Math.round(w.kcal)} 大卡`),
-        h('button', { class: 'del-btn', 'aria-label': '刪除這筆', onclick: () => removeWorkout(w) }, '×'))))
+        h('button', { class: 'del-btn', 'aria-label': '刪除這筆', onclick: () => removeWorkout(w) }, '×'),
+        editingW === w.id ? editWorkout(w) : '')))
       : h('p', { class: 'muted small' }, '尚未記錄。'),
   );
 }
 
+let editingW = null;
+// 修改一筆運動：分鐘（或次數）、熱量
+function editWorkout(w) {
+  const isMin = !!w.minutes && !w.reps;
+  const amt = h('input', { type: 'number', inputmode: 'numeric', min: '1', value: isMin ? w.minutes : w.reps, 'aria-label': isMin ? '分鐘' : '次數' });
+  const kc = h('input', { type: 'number', inputmode: 'numeric', min: '0', max: '3000', value: Math.round(w.kcal), 'aria-label': '熱量' });
+  const err = h('p', { class: 'form-err small', hidden: true });
+  const save = () => {
+    const a = Math.round(Number(amt.value)), k = Math.round(Number(kc.value));
+    const max = isMin ? 600 : 3000;
+    if (!(a >= 1 && a <= max)) { err.textContent = `${isMin ? '分鐘' : '次數'}請填 1–${max}`; err.hidden = false; return; }
+    if (!(k >= 0 && k <= 3000)) { err.textContent = '熱量請填 0–3000'; err.hidden = false; return; }
+    // 只改數量沒改熱量時，熱量依比例換算
+    const oldAmt = isMin ? w.minutes : w.reps;
+    const kcal = k !== Math.round(w.kcal) ? k : Math.round(w.kcal * (a / oldAmt) * 10) / 10;
+    updateDay((d) => { const r = d.workouts.find((x) => x.id === w.id); if (r) { if (isMin) r.minutes = a; else r.reps = a; r.kcal = kcal; } }, getViewDate());
+    editingW = null; toast('已更新'); drawToday();
+  };
+  return h('div', { class: 'edit-box' },
+    h('div', { class: 'grid2' }, h('label', {}, isMin ? '分鐘' : '次數', amt), h('label', {}, '熱量（大卡）', kc)),
+    h('p', { class: 'fine' }, '只改分鐘或次數時，熱量會依比例自動換算。'),
+    err,
+    h('div', { class: 'grid2' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { editingW = null; drawToday(); } }, '取消'), h('button', { class: 'btn', type: 'button', onclick: save }, '儲存')));
+}
+
 function removeWorkout(w) {
   if (!confirm(`要刪除「${workoutLabel(w, byId)}」這筆紀錄嗎？`)) return;
-  updateDay((d) => { const i = d.workouts.findIndex((x) => (w.id ? x.id === w.id : x.time === w.time && x.kcal === w.kcal)); if (i >= 0) d.workouts.splice(i, 1); });
+  updateDay((d) => { const i = d.workouts.findIndex((x) => (w.id ? x.id === w.id : x.time === w.time && x.kcal === w.kcal)); if (i >= 0) d.workouts.splice(i, 1); }, getViewDate());
   toast('已刪除');
   drawToday();
 }

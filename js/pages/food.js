@@ -1,7 +1,7 @@
 // 「飲食」：今日熱量與均衡度、新增餐點（拍照／手動）、今日餐點、熱量換算。
-import { h, toast } from '../ui.js';
+import { h, toast, dateBar } from '../ui.js';
 import { icon } from '../icons.js';
-import { getProfile, getDay, updateDay, listDays } from '../store.js';
+import { getProfile, getDay, updateDay, listDays, getViewDate, isViewingToday } from '../store.js';
 import { dailyTarget, sumMealKcal, ageMode, proteinTarget, effectiveGoal } from '../health.js';
 import { FOODS, GROUPS, foodsIn, guessGroups, mealProtein } from '../foods.js';
 import { foodGroups } from '../foods.js';
@@ -29,7 +29,7 @@ export async function render(r) {
   await loadAI();
   if (!alive) return;
   summaryEl = h('div'); recentEl = h('div'); mealEl = h('div'); swapEl = h('div');
-  root.replaceChildren(summaryEl, addCard(), mealEl, swapEl);
+  root.replaceChildren(dateBar(() => render(root)), summaryEl, addCard(), mealEl, swapEl);
   refresh();
 }
 export function leave() { alive = false; undoBar?.remove(); undoBar = null; }
@@ -43,7 +43,7 @@ function safeDemo() { try { return !!aiMod?.isDemo?.(); } catch { return false; 
 
 function refresh() {
   if (!alive || !summaryEl) return;
-  const p = getProfile(); const day = getDay();
+  const p = getProfile(); const day = getDay(getViewDate());
   summaryEl.replaceChildren(summaryCard(p, day));
   recentEl.replaceChildren(recentRow());
   mealEl.replaceChildren(mealList(day));
@@ -92,7 +92,7 @@ function summaryCard(p, day) {
     : mode === 'teen' ? (over ? '今天吃得比建議量多一些，下一餐清淡一點就好。' : `已吃到建議量的 ${pct}%。`)
     : over ? `已超過建議量 ${eaten - target} 大卡。` : `還可攝取約 ${Math.max(0, target - eaten)} 大卡。`;
   return h('div', { class: 'card' },
-    h('div', { class: 'row between' }, h('span', { class: 'muted small' }, '今日攝取'),
+    h('div', { class: 'row between' }, h('span', { class: 'muted small' }, isViewingToday() ? '今日攝取' : '這天攝取'),
       h('span', { class: 'muted small' }, `建議 ${target} 大卡`)),
     h('div', { class: 'hero-num' }, h('b', { class: over && mode !== 'teen' ? 'warn-text' : '' }, eaten), h('span', {}, ' 大卡')),
     h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 },
@@ -150,7 +150,7 @@ function addCard() {
 function addMeal(meal, { undo = false } = {}) {
   const time = new Date().toTimeString().slice(0, 5);
   const id = Date.now() + Math.random().toString(36).slice(2, 6);
-  updateDay((d) => { d.meals.push({ id, time, photo: false, ...meal }); });
+  updateDay((d) => { d.meals.push({ id, time, photo: false, ...meal }); }, getViewDate());
   if (undo) showUndo(`已記錄 ${meal.name}`, id); else toast(`已記錄 ${meal.kcal} 大卡`);
   refresh();
   return id;
@@ -162,7 +162,7 @@ function showUndo(msg, id) {
   const bar = h('div', { class: 'undo-bar', role: 'status' },
     h('span', { class: 'grow' }, msg),
     h('button', { class: 'undo-btn', onclick: () => {
-      updateDay((d) => { d.meals = d.meals.filter((x) => x.id !== id); });
+      updateDay((d) => { d.meals = d.meals.filter((x) => x.id !== id); }, getViewDate());
       bar.remove(); undoBar = null; refresh(); toast('已復原');
     } }, '復原'));
   undoBar = bar;
@@ -366,7 +366,7 @@ function fillManual(box) {
 // ---------- 今日餐點 ----------
 function mealList(day) {
   return h('div', { class: 'card' },
-    h('h2', {}, '📝 今日餐點'),
+    h('h2', {}, isViewingToday() ? '📝 今日餐點' : '📝 這天的餐點'),
     day.meals.length ? h('p', { class: 'fine' }, '點一筆可以修改。') : '',
     day.meals.length ? h('ul', { class: 'list' }, day.meals.map((m) => m.id === editingId ? mealEditor(m) :
       h('li', { class: 'list-item meal-item' },
@@ -380,7 +380,7 @@ function mealList(day) {
 }
 function delMeal(m) {
   if (!confirm(`刪除「${m.name}」？`)) return;
-  updateDay((d) => { d.meals = d.meals.filter((x) => x.id !== m.id); });
+  updateDay((d) => { d.meals = d.meals.filter((x) => x.id !== m.id); }, getViewDate());
   if (editingId === m.id) editingId = null;
   refresh();
 }
@@ -417,7 +417,7 @@ function mealEditor(m) {
           x.name = name;
           x.protein = round1(m.kcal ? oldP * (total / m.kcal) : oldP * mult);
           x.kcal = total;
-        });
+        }, getViewDate());
         editingId = null; refresh(); toast('已更新');
       } }, '儲存')),
     h('button', { class: 'link-btn danger', onclick: () => delMeal(m) }, '刪除這筆'),
