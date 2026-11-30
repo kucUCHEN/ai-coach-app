@@ -30,3 +30,6 @@
 /* 自訂目標次數 */
 .goal-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: calc(15px * var(--k)); }
 .goal-input { width: 5.5em; min-height: 40px; padding: 6px 10px; text-align: center; font-weight: 700; }
+
+/* Wi-Fi 感測器配對碼 */
+.pair-input { text-align: center; letter-spacing: .3em; font-weight: 700; text-transform: uppercase; }

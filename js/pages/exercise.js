@@ -84,22 +84,46 @@ export function leave() {
 function drawStatus() {
   if (!els.status) return;
   const on = sensor.connected;
+  const wifi = sensor.kind === 'wifi';
   const kindText = sensor.kind === 'mock' ? '模擬感測器' : (sensor.name || '運動感測器');
+  if (on) {
+    els.status.replaceChildren(
+      h('div', { class: 'row between' },
+        h('div', { class: 'row' }, h('span', { class: 'dot on' }), h('span', { class: 'bold' }, `${kindText}・已連線`)),
+        state.battery != null ? h('span', { class: 'battery muted small' }, `電量 ${state.battery}%`) : ''),
+      h('button', { class: 'link-btn', type: 'button', onclick: async () => { if (state.running) return toast('請先按「結束」'); await sensor.disconnect(); drawStatus(); drawControls(); } }, '中斷連線'));
+    return;
+  }
+  // 選擇來源：模擬感測器／Wi-Fi 感測器
+  const seg = h('div', { class: 'segment', role: 'radiogroup', 'aria-label': '感測器種類' },
+    h('button', { type: 'button', class: wifi ? '' : 'on', onclick: () => { sensor.use('mock'); drawStatus(); } }, '模擬感測器'),
+    h('button', { type: 'button', class: wifi ? 'on' : '', onclick: () => { sensor.use('wifi'); drawStatus(); } }, '📶 Wi-Fi 感測器'));
+  const codeIn = h('input', { type: 'text', maxlength: '4', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false',
+    placeholder: '配對碼（4 個字）', value: sensor.code || '', class: 'pair-input', 'aria-label': '感測器配對碼' });
   els.status.replaceChildren(...[
-    h('div', { class: 'row between' },
-      h('div', { class: 'row' }, h('span', { class: 'dot ' + (on ? 'on' : 'off') }),
-        h('span', { class: 'bold' }, on ? `${kindText}・已連線` : '感測器未連線')),
-      on && state.battery != null ? h('span', { class: 'battery muted small' }, `電量 ${state.battery}%`) : null),
-    on ? null : h('button', { class: 'btn block mt', disabled: state.connecting, onclick: connect },
+    h('div', { class: 'row' }, h('span', { class: 'dot off' }), h('span', { class: 'bold' }, '感測器未連線')),
+    h('div', { class: 'mt' }, seg),
+    wifi ? h('div', { class: 'mt' }, codeIn) : '',
+    h('button', { class: 'btn block mt', disabled: state.connecting, onclick: () => connect(wifi ? codeIn.value : null) },
       state.connecting ? '連線中…' : '連接感測器'),
-    on ? null : h('p', { class: 'muted tiny' }, sensor.kind === 'mock' ? '目前使用模擬資料，方便在沒有感測器時展示。' : ''),
+    h('p', { class: 'muted tiny' }, wifi
+      ? '配對碼會顯示在感測器的序列埠監控窗（例如 7K3Q）。感測器和手機都要能上網，不必是同一個 Wi-Fi。'
+      : '目前使用模擬資料，方便在沒有感測器時展示。'),
   ].filter(Boolean));
 }
 
-async function connect() {
+async function connect(code) {
+  if (code != null) {
+    code = String(code).trim().toUpperCase();
+    if (!/^[A-Z0-9]{4}$/.test(code)) return toast('請輸入 4 個字的配對碼');
+    sensor.use('wifi', { code });
+  }
   state.connecting = true; drawStatus();
   try { await sensor.connect(); toast('感測器已連線'); }
-  catch (e) { console.warn(e); toast('連線失敗，請再試一次'); }
+  catch (e) {
+    console.warn(e);
+    toast(e?.message === 'offline' ? `找不到感測器 ${code}：請確認已通電並連上 Wi-Fi` : '連線失敗，請檢查網路後再試一次', 3500);
+  }
   state.connecting = false;
   drawStatus(); drawControls();
 }
