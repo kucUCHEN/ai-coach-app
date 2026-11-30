@@ -73,11 +73,16 @@ export class MqttSensor extends SensorSource {
     if (!/^[A-Z0-9]{4}$/.test(this.code)) throw new Error('code');
     this.wantOpen = true;
     await this._open();
-    // 等感測器回報上線（status 是保留訊息，連上公布欄後立刻會收到）
-    const ok = await new Promise((r) => { const t = setTimeout(() => r(this.deviceOnline), 4000); this._onlineWait = () => { clearTimeout(t); r(true); }; });
+    // 等感測器回應：收到 online 狀態，或收到任何資料（例如我們送 B 查電量後它會回 B,100）都算找到。
+    // 不能只看保留的 status：板子重開機時，舊連線的「offline」遺言可能晚一點才出現，蓋掉 online。
+    const ok = await new Promise((r) => {
+      const t = setTimeout(() => r(false), 7000);
+      this._onlineWait = () => { clearTimeout(t); r(true); };
+      this.send('B');
+    });
     if (!ok) { this.disconnect(); throw new Error('offline'); }
+    this._ready = true;
     this.setStatus(true);
-    this.send('B');
   }
   async _open() {
     const c = new MiniMqtt(MQTT_URL);
@@ -85,9 +90,14 @@ export class MqttSensor extends SensorSource {
       if (topic.endsWith('/status')) {
         this.deviceOnline = msg === 'online';
         if (this.deviceOnline) this._onlineWait?.();
-        if (this.connected !== this.deviceOnline && this.wantOpen) this.setStatus(this.deviceOnline);
+        // 最近 12 秒內有收到資料，就不理會（可能是舊連線遲來的）offline
+        if (!this.deviceOnline && Date.now() - (this.lastUp || 0) < 12000) return;
+        if (this.connected !== this.deviceOnline && this.wantOpen && this._ready) this.setStatus(this.deviceOnline);
       } else if (topic.endsWith('/up')) {
-        if (!this.connected && this.wantOpen) this.setStatus(true);
+        this.lastUp = Date.now();
+        this.deviceOnline = true;
+        this._onlineWait?.();
+        if (!this.connected && this.wantOpen && this._ready) this.setStatus(true);
         msg.split('\n').forEach((line) => this.receiveLine(line));
       }
     };
@@ -103,7 +113,7 @@ export class MqttSensor extends SensorSource {
   }
   async send(cmd) { this.client?.publish(`${this.topic}/cmd`, cmd); }
   async disconnect() {
-    this.wantOpen = false;
+    this.wantOpen = false; this._ready = false;
     try { this.client?.close(); } catch {}
     this.client = null;
     this.setStatus(false);
