@@ -122,7 +122,11 @@ async function connect(code) {
   try { await sensor.connect(); toast('感測器已連線'); }
   catch (e) {
     console.warn(e);
-    toast(e?.message === 'offline' ? `找不到感測器 ${code}：請確認已通電並連上 Wi-Fi` : '連線失敗，請檢查網路後再試一次', 3500);
+    const why = { offline: `找不到感測器 ${sensor.code}：雲端有連上，但感測器沒有回應。請確認感測器序列埠顯示「雲端公布欄已連線」`,
+      timeout: '連不上雲端公布欄（逾時）：請確認手機有網路，或換 4G／其他 Wi-Fi 再試',
+      ws: '連不上雲端公布欄：手機網路可能擋住了，請換 4G／其他 Wi-Fi 再試',
+      code: '配對碼要是 4 個字' }[e?.message] || `連線失敗（${e?.message || '未知原因'}），請再試一次`;
+    toast(why, 6000);
   }
   state.connecting = false;
   drawStatus(); drawControls();

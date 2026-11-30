@@ -72,7 +72,12 @@ export class MqttSensor extends SensorSource {
   async connect() {
     if (!/^[A-Z0-9]{4}$/.test(this.code)) throw new Error('code');
     this.wantOpen = true;
-    await this._open();
+    try { await this._open(); }
+    catch (e) {                         // 手機剛從背景回來時，第一次連線偶爾會失敗，重試一次
+      this.lastError = e?.message || 'ws';
+      await new Promise((r) => setTimeout(r, 800));
+      await this._open();
+    }
     // 等感測器回應：收到 online 狀態，或收到任何資料（例如我們送 B 查電量後它會回 B,100）都算找到。
     // 不能只看保留的 status：板子重開機時，舊連線的「offline」遺言可能晚一點才出現，蓋掉 online。
     const ok = await new Promise((r) => {
@@ -81,10 +86,16 @@ export class MqttSensor extends SensorSource {
       this.send('B');
     });
     if (!ok) { this.disconnect(); throw new Error('offline'); }
+    // iPhone 把 App 切到背景再回來時，連線常被系統切斷：回到前景就檢查並重連
+    if (!this._vis) {
+      this._vis = () => { if (document.visibilityState === 'visible' && this.wantOpen && this.client?.ws?.readyState !== 1) this._open().catch(() => {}); };
+      document.addEventListener('visibilitychange', this._vis);
+    }
     this._ready = true;
     this.setStatus(true);
   }
   async _open() {
+    if (this.client) { const old = this.client; this.client = null; old.onclose = null; old.close(); }
     const c = new MiniMqtt(MQTT_URL);
     c.onmessage = (topic, msg) => {
       if (topic.endsWith('/status')) {
@@ -114,6 +125,7 @@ export class MqttSensor extends SensorSource {
   async send(cmd) { this.client?.publish(`${this.topic}/cmd`, cmd); }
   async disconnect() {
     this.wantOpen = false; this._ready = false;
+    if (this._vis) { document.removeEventListener('visibilitychange', this._vis); this._vis = null; }
     try { this.client?.close(); } catch {}
     this.client = null;
     this.setStatus(false);
